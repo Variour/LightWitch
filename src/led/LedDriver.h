@@ -45,6 +45,16 @@ class LedDriver {
         _clampFine(r, g, b);
         writePixelFine(idx, r, g, b);
     }
+    // A pixel of a picture of colours (a game session): like setPixelFine,
+    // and on a driver with temporal dithering put on the output grid as a
+    // whole (dither::onGridPixel), so LEDs drawn in one colour show one
+    // colour. Slow fades over many LEDs stay with setPixelFine, where each
+    // LED steps at its own moment.
+    void setPixelHue(uint16_t idx, uint16_t r, uint16_t g, uint16_t b) {
+        _clampFine(r, g, b);
+        if (_fineOutput) dither::onGridPixel(r, g, b);
+        writePixelFine(idx, r, g, b);
+    }
     // One colour on every pixel with 8 fractional bits per channel, then shown.
     __attribute__((noinline)) void setColorFine(uint16_t r, uint16_t g, uint16_t b) {
         _clampFine(r, g, b);

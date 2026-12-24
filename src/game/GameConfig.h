@@ -492,10 +492,14 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // console's countdown runs, else all four; white before the answer, in the
 // answer's colour after.
 // Closed: the given key at kLevelDimmed, the ring warm white for
-// kClosedShowMs. Resolution: the right key steady at kLevelRight, the own key
-// pulses in its colour. Right or wrong shows on the ring and the column, never
-// on the keys (green and red are answer colours there): right celebrates on
-// the column; the ring shows the result (below) until the next state.
+// kClosedShowMs. Resolution (owner, 2026-12-24: other colours beside the
+// orange red of a wrong answer mislead): a lit key shows the result, not its
+// direction. The own key pulses green for right, orange red for wrong
+// (kWrongFullRgb); a right key that was not pressed lights steady green at
+// kLevelRight. For the first kCelebrateMs a right answer celebrates on the
+// column, and a wrong one shows orange red alone on ring, column and own key;
+// the right key lights up after that. The ring shows the result (below) until
+// the next state.
 // Result on the ring (owner, 2026-11-14 "Buzzer-Ring", SYSTEM.md v7):
 // clockwise means good or on, counterclockwise no or nothing. A flash of
 // kRingFlashMs in the target colour (wrong: kWrongRgb, one stage below green)
@@ -551,7 +555,7 @@ static constexpr uint32_t kCarouselFadeMs = 400;
 static constexpr uint8_t kLevelCarouselBase = brightness::kBase;
 static constexpr uint8_t kLevelCarouselPeak = brightness::kActive;
 static constexpr uint8_t kLevelCarouselKey = brightness::kHighlight;
-static constexpr uint8_t kLevelRight = brightness::kHighlight;
+static constexpr uint8_t kLevelRight = brightness::kActive;
 // Stimmen verteilen (owner, 2026-12-19): a direction pressed with every
 // vote given changes nothing; the column flashes white for kVotesFullMs.
 static constexpr uint32_t kVotesFullMs = 150;

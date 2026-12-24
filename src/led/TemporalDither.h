@@ -36,6 +36,52 @@ inline uint16_t onGrid(uint16_t v) {
     return r > 65280u ? (uint16_t)65280u : (uint16_t)r;
 }
 
+// Below this a pixel's brightest channel is weighed against its hue
+// (onGridPixel): two LED steps.
+static constexpr uint16_t kHueTop = 512;
+// The values of the output grid up to kHueTop.
+static constexpr uint16_t kGridTops[] = {128, 256, 320, 384, 448, 512};
+// How much a wrong hue counts against a wrong brightness in onGridPixel(): a
+// channel off by half of the brightest one weighs as much as one LED step.
+static constexpr uint32_t kHueWeight = 4;
+
+// The colour nearest a pixel that temporal() shows as it is, the same on
+// every LED: all three channels on the output grid, chosen together. Below
+// two LED steps the grid holds few shares of a mixed colour (at half a step
+// green next to red is all or nothing), so there the brightest channel moves
+// up or down to a grid value whose neighbours fit the hue. LEDs drawn in one
+// colour show one colour, and a lit pixel stays lit.
+inline void onGridPixel(uint16_t& r, uint16_t& g, uint16_t& b) {
+    const uint32_t v[3] = {r, g, b};
+    uint32_t top = v[0] > v[1] ? v[0] : v[1];
+    if (v[2] > top) top = v[2];
+    if (top == 0) return;
+    if (top >= kHueTop) {
+        r = onGrid(r);
+        g = onGrid(g);
+        b = onGrid(b);
+        return;
+    }
+    uint32_t best = UINT32_MAX;
+    for (uint16_t t : kGridTops) {
+        uint16_t q[3];
+        uint32_t off = 0;  // the largest error of a channel's share of the brightest, 1/256
+        for (uint8_t c = 0; c < 3; c++) {
+            uint32_t want = (v[c] * t + top / 2) / top;
+            q[c] = onGrid((uint16_t)want);
+            uint32_t d = (q[c] > want ? q[c] - want : want - q[c]) * 256u / t;
+            if (d > off) off = d;
+        }
+        uint32_t step = t > top ? t - top : top - t;
+        uint32_t cost = kHueWeight * off * off + step * step;
+        if (cost >= best) continue;
+        best = cost;
+        r = q[0];
+        g = q[1];
+        b = q[2];
+    }
+}
+
 // Start value of the error accumulators of chain LED i: the spatial
 // threshold, so LEDs with the same fraction take turns.
 inline uint8_t temporalStart(uint16_t i) { return threshold(i); }

@@ -203,8 +203,8 @@ person holding the device:
   `liegend` the UP key, as before).
 - Choice rounds: answers 1-4 stay up, right, down, left, and their keys
   light in the direction colours above, by logical direction: free dimmed,
-  the given one bright, the others off. Right and wrong show on the ring and
-  the column, never on a key: the right key keeps its colour. The console
+  the given one bright, the others off. At the resolution the keys show the
+  result instead: green is right, orange red is wrong. The console
   may keep sending colour names in `keys`; for choice the device ignores
   them and takes only the key names. Up and Down of a scale light green and
   red.
@@ -1052,7 +1052,7 @@ Owner, 2026-12-21: several people take turns at one buzzer
 | LED | Question |
 |---|---|
 | green, RGB 0, 255, 0 | right |
-| orange red, RGB 77, 24, 0 | wrong |
+| orange red, RGB 77, 12, 0 | wrong |
 | faint white, RGB 13, 13, 13 | not answered |
 | dark | no question |
 
@@ -1122,10 +1122,14 @@ Grund, 77 Aktiv, 255 Highlight, straight lines between them).
   status dot with a warning (no gateway, orientation) keeps the warning.
   Anonymous rounds show it the same way: the device shows only the round's
   colours and its own answer.
-- `choice` after closing: the given key yellow at Aktiv, the ring warm white
-  (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key (every right
-  key of a list) steady green at Highlight; the own key pulses in its colour. The ring shows the
-  result until the next state, the same on every board (owner, 2026-11-14;
+- `choice` after closing: the given key in its colour at Aktiv, the ring warm
+  white (RGB 255, 170, 90) for 2 s, then off. With `correct` the keys show the
+  result (owner, 2026-12-24): the own key pulses between Aktiv and Highlight,
+  green for right, orange red for wrong; a right key that was not pressed
+  (every one of a list) lights steady green at Aktiv. For the first 2 s a
+  wrong answer shows orange red alone, on the ring, the whole column and the
+  own key; then the column goes dark and the right key lights up. The ring
+  shows the result until the next state, the same on every board (owner, 2026-11-14;
   clockwise means good, counterclockwise no or nothing): 80 ms in the full
   colour, then over 0.3 s into a wave. Right: green at Aktiv, two spots
   at Highlight turn clockwise once per second, each LED sways slightly
@@ -1140,7 +1144,7 @@ Grund, 77 Aktiv, 255 Highlight, straight lines between them).
   `winner` in `race` (the winner's column green and the right result on
   the ring, or the column "wrong" with `verdict` `wrong`).
 - "Wrong" (a wrong answer, a race winner rated wrong) is no punishment: the
-  column shows orange red, RGB 77, 24, 0 (`#4d1800`), one stage below the
+  column shows orange red, RGB 77, 12, 0 (`#4d0c00`), one stage below the
   green of a right answer (RGB 0, 255, 0): Aktiv against Highlight.
 - Celebration: a device that answered right (`choice` with `correct`) and
   the race winner celebrate for 2 s: a bright head runs up the column twice

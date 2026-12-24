@@ -449,7 +449,7 @@ device's own frame.
 | v0 | Input | Display rules (short) |
 | --- | --- | --- |
 | race | `once` Buzz | free: ring white, with a countdown the clock; chosen: ring white; confirmed: ring blue; turn: timer; winner: run, then green |
-| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys in their colours, Enter cycles through them (Farbkarussell); chosen: key pulse, Enter in its colour; confirmed: ring in key colour; right: run, green waves clockwise; wrong: orange red wave counterclockwise; none: violet wave slowly counterclockwise |
+| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys in their colours, Enter cycles through them (Farbkarussell); chosen: key pulse, Enter in its colour; confirmed: ring in key colour; right: run, green waves clockwise, own key green; wrong: 2 s orange red on the column, orange red wave counterclockwise, own key orange red, then the right key green; none: violet wave slowly counterclockwise, the right key green |
 | scale | `counter` Up/Down, optional Enter | free: Up/Down white, the scale dark in each value's colour; value: its group at half brightness, marked or filled, optional gaps |
 | scale rainbow | `counter` 1-21 | as scale, in the rainbow colours, marked |
 | move | `log` directions | per press: key flash |

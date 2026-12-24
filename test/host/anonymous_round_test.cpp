@@ -171,10 +171,13 @@ void choice() {
         }
         ringWhite(f[0]);
         ringWhite(f[1]);
-        // Enter shows the own result, then it is gone again.
+        // Enter shows the own result, the right key after kCelebrateMs, then it
+        // is gone again.
         d.press(Key::Enter);
+        assert(!dark(d.draw().key(kAnswerKeys[a])));
+        d.later(kCelebrateMs);
         assert(!dark(d.draw().key(kAnswerKeys[a])) && !dark(d.draw().key(kAnswerKeys[1])));
-        d.later(kPeekMs);
+        d.later(kPeekMs - kCelebrateMs);
         for (Key k : kAnswerKeys) assert(dark(d.draw().key(k)));
     }
     // No answer: the resolved round looks as with one, the open one invites.

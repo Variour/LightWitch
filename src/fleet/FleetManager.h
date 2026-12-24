@@ -786,7 +786,7 @@ class FleetManager {
             fleet::RgbFine f[game::kLedCount];
             _test.lightFrame(now, f, _test.lightLevel() ? _test.lightLevel() : showLevel());
             for (uint16_t i = 0; i < game::kLedCount; i++)
-                _led->setPixelFine(i, f[i].r, f[i].g, f[i].b);
+                _led->setPixelHue(i, f[i].r, f[i].g, f[i].b);
             _led->show();
             return;
         }

@@ -482,8 +482,8 @@ class GameManager {
     void render(uint32_t now) {
         if (!_led) return;
         game::Rgb px[game::kLedCount];
-        bool calm = false;
-        game::renderParticipant(_participant, now, px, &calm);
+        bool calm = false, look = false;
+        game::renderParticipant(_participant, now, px, &calm, &look);
         fleet::RgbFine under[game::kLedCount];
         calm = calm && _calmFn;
         if (calm) _calmFn(now, under);
@@ -498,7 +498,10 @@ class GameManager {
             } else {
                 uint16_t q[3];
                 stagedFine(i, c, ladders, q);
-                _led->setPixelFine(i, q[0], q[1], q[2]);
+                if (look && game::lightZone(i) == game::LightZone::Column)
+                    _led->setPixelFine(i, q[0], q[1], q[2]);
+                else
+                    _led->setPixelHue(i, q[0], q[1], q[2]);
             }
         }
         _led->show();
@@ -517,7 +520,7 @@ class GameManager {
             for (uint8_t i = 0; i < game::kRingCount; i++) {
                 uint16_t q[3];
                 stagedFine(game::kRingLeds[i], ring[i], ladders, q);
-                _led->setPixelFine(game::kRingLeds[i], q[0], q[1], q[2]);
+                _led->setPixelHue(game::kRingLeds[i], q[0], q[1], q[2]);
             }
             _led->show();
             _overlayOn = true;
