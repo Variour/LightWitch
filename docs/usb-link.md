@@ -1052,7 +1052,7 @@ Owner, 2026-12-21: several people take turns at one buzzer
 | LED | Question |
 |---|---|
 | green, RGB 0, 255, 0 | right |
-| orange red, RGB 77, 24, 0 | wrong |
+| orange red, RGB 77, 12, 0 | wrong |
 | faint white, RGB 13, 13, 13 | not answered |
 | dark | no question |
 
@@ -1140,7 +1140,7 @@ Grund, 77 Aktiv, 255 Highlight, straight lines between them).
   `winner` in `race` (the winner's column green and the right result on
   the ring, or the column "wrong" with `verdict` `wrong`).
 - "Wrong" (a wrong answer, a race winner rated wrong) is no punishment: the
-  column shows orange red, RGB 77, 24, 0 (`#4d1800`), one stage below the
+  column shows orange red, RGB 77, 12, 0 (`#4d0c00`), one stage below the
   green of a right answer (RGB 0, 255, 0): Aktiv against Highlight.
 - Celebration: a device that answered right (`choice` with `correct`) and
   the race winner celebrate for 2 s: a bright head runs up the column twice
